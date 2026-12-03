@@ -197,7 +197,23 @@ describe('EPUB structural analyzer', () => {
     expect(result.profile.frontMatter.copyrightKaraoke?.status).toBe('insufficient');
     expect(result.profile.frontMatter.copyrightKaraoke?.skipRecommended).toBe(true);
     expect(result.profile.frontMatter.copyrightKaraoke?.targetCount).toBe(0);
-    expect(result.findings.some((item) => item.checkId === 'KARAOKE-005')).toBe(true);
+    const finding = result.findings.find((item) => item.checkId === 'KARAOKE-005');
+    expect(finding).toBeDefined();
+    expect(finding?.details?.some((detail) => detail.includes('no usable text-bearing'))).toBe(true);
+  });
+  it('does not count a pagebreak-only overlay as usable copyright karaoke', async () => {
+    const data = epubWithOverlay(
+      '<html><body><div class="copyright"><p>Copyright 2024. All rights reserved.</p><span id="page-iii" epub:type="pagebreak" class="page-front">iii</span></div><h1 id="chapter-start">Chapter</h1><span id="chapter-line" class="sentence">Narrated chapter text.</span></body></html>',
+      '<smil><body><seq><par><text src="chapter.xhtml#page-iii"/><audio src="audio.mp3" clipBegin="0s" clipEnd="0.005s"/></par><par><text src="chapter.xhtml#chapter-line"/><audio src="audio.mp3" clipBegin="0.005s" clipEnd="1.5s"/></par></seq></body></smil>',
+    );
+    const result = await analyzeEpub(await writeEpub(data), { maxUncompressedBytes: 10_000_000 });
+
+    expect(result.profile.frontMatter.copyrightKaraoke?.status).toBe('insufficient');
+    expect(result.profile.frontMatter.copyrightKaraoke?.skipRecommended).toBe(true);
+    expect(result.profile.frontMatter.copyrightKaraoke?.targetCount).toBe(0);
+    const finding = result.findings.find((item) => item.checkId === 'KARAOKE-005');
+    expect(finding).toBeDefined();
+    expect(finding?.details?.some((detail) => detail.includes('Ignored pagebreak target page-iii'))).toBe(true);
   });
   it('does not recommend skipping an un-narrated copyright area', async () => {
     const zip = new AdmZip(epub());

@@ -680,6 +680,15 @@ function assessCopyrightKaraoke(options: {
         continue;
       }
       if (element.start < scope.start || element.start >= scope.end) continue;
+      if (isPageBreakTarget(scope.raw, element)) {
+        details.push(`Ignored pagebreak target ${target.fragment} in ${smilPath}; it does not provide narrated copyright text.`);
+        continue;
+      }
+      const wordCount = wordsInElement(scope.raw, element);
+      if (wordCount === 0) {
+        details.push(`Copyright-area target ${target.fragment} in ${smilPath} contains no readable text.`);
+        continue;
+      }
 
       assessment.targetCount += 1;
       const audioAttributes = /<audio\b([^>]*)\/?\s*>/i.exec(body)?.[1];
@@ -694,7 +703,6 @@ function assessCopyrightKaraoke(options: {
       }
 
       measuredTargetCount += 1;
-      const wordCount = wordsInElement(scope.raw, element);
       if (wordCount < COPYRIGHT_MIN_WORDS_FOR_SPEED) continue;
       const duration = end - begin;
       const wordsPerMinute = (wordCount / duration) * 60;
@@ -711,7 +719,7 @@ function assessCopyrightKaraoke(options: {
 
   if (assessment.targetCount === 0 && options.hasMediaOverlays && !unverified) {
     insufficient = true;
-    details.push('Copyright content has no fragment-addressable Media Overlay text targets.');
+    details.push('Copyright content has no usable text-bearing Media Overlay targets.');
   } else if (assessment.targetCount > measuredTargetCount && !unverified) {
     insufficient = true;
   }
@@ -847,6 +855,16 @@ function wordsInElement(raw: string, element: IndexedXhtmlElement): number {
     .replace(/<[^>]*>/g, ' ')
     .replace(/&(?:nbsp|amp|lt|gt|quot|apos|copy);|&#(?:x[\da-f]+|\d+);/gi, ' ');
   return (text.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) ?? []).length;
+}
+
+function isPageBreakTarget(raw: string, element: IndexedXhtmlElement): boolean {
+  const attributes = raw.slice(element.start, element.openEnd);
+  const types = (htmlAttr(attributes, 'epub:type') ?? '').split(/\s+/);
+  const roles = (htmlAttr(attributes, 'role') ?? '').split(/\s+/);
+  const classes = (htmlAttr(attributes, 'class') ?? '').split(/\s+/);
+  return types.includes('pagebreak') ||
+    roles.includes('doc-pagebreak') ||
+    classes.some((className) => /^(?:page[-_](?:front|normal|number)|pagebreak|page-break|pagenum)$/i.test(className));
 }
 
 function inspectSmil(

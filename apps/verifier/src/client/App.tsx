@@ -568,7 +568,8 @@ export function App() {
                         ['Missing interior image numbers', selected.profile.daisyProfile.missingInteriorImageNumbers.join(', ') || 'None'],
                         ['Front-matter pattern', selected.profile.daisyProfile.frontMatter.frontMatterType],
                         ['DAISY body start', `${selected.profile.daisyProfile.frontMatter.bodyStartHref ?? '—'}${selected.profile.daisyProfile.frontMatter.bodyStartFragment ? `#${selected.profile.daisyProfile.frontMatter.bodyStartFragment}` : ''}`],
-                        ['Skipped spine indices', selected.profile.daisyProfile.frontMatter.skippedSpineIndices.join(', ') || 'None'],
+                        ['Spine items before body start', selected.profile.daisyProfile.frontMatter.skippedSpineIndices.join(', ') || 'None'],
+                        ['OPF linear="no" spine indices', selected.profile.daisyProfile.frontMatter.nonLinearSpineIndices.join(', ') || 'None'],
                         ['Front-matter landmarks', Object.entries(selected.profile.daisyProfile.frontMatter.landmarks).filter(([, href]) => href).map(([type, href]) => `${type}: ${href}`).join('; ') || 'None'],
                         ['Print page breaks', `${selected.profile.daisyProfile.pageBreaks.total} (${selected.profile.daisyProfile.pageBreaks.firstPageNumber ?? '—'}–${selected.profile.daisyProfile.pageBreaks.lastPageNumber ?? '—'}); front ${selected.profile.daisyProfile.pageBreaks.frontMatterCount}, body ${selected.profile.daisyProfile.pageBreaks.bodyMatterCount}`],
                         ['Page-list parity', selected.profile.daisyProfile.pageBreaks.pageListMismatch ? 'Mismatch' : 'In sync or not present'],
@@ -637,10 +638,17 @@ export function App() {
                       formatCopyrightKaraoke(selected.profile.frontMatter.copyrightKaraoke),
                     ],
                     [
-                      'Skipped spine indices',
+                      'Spine items before body start',
                       selected.profile.frontMatter.skippedSpineIndices.join(
                         ', ',
                       ) || 'None',
+                    ],
+                    [
+                      'OPF linear="no" spine indices',
+                      selected.profile.spineItems
+                        .filter((item) => !item.linear)
+                        .map((item) => item.index)
+                        .join(', ') || 'None',
                     ],
                     ['Body start', selected.profile.frontMatter.bodyStartHref],
                     [

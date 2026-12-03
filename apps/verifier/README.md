@@ -22,7 +22,9 @@ The verifier statically inspects EPUB 3 Media Overlay SMIL, resolving overlay de
 
 The verifier is not an EPUB playback engine: it cannot reproduce pause/resume clock drift, audio buffering latency, reader pagination, or page-transition state races. Those require runtime tests in the target reader with `audio.currentTime` as the playback clock, immediate resynchronization on play/pause/seek, and guarded spine/page transitions. No claim of runtime playback validation is made by these static checks.
 
-The report also scans copyright/front-matter text found in the OPF reading-order spine and inspects its matching Media Overlay targets. `KARAOKE-005` recommends skipping the copyright area during karaoke when it has no usable mapped targets despite other narration, or when a text target of at least three words is timed below 100 ms or above an estimated 300 words per minute. This is a conservative static heuristic; it does not edit the EPUB or prove that a reader will visibly flash or scroll too quickly. The report's “Copyright karaoke skip” field records the status and affected spine indices.
+The report also scans copyright/front-matter text found in the OPF reading-order spine and inspects its matching Media Overlay targets. Empty targets and semantic/DAISY pagebreak targets are not counted as narratable text. `KARAOKE-005` recommends skipping the copyright area during karaoke when it has no usable mapped targets despite other narration, or when a text target of at least three words is timed below 100 ms or above an estimated 300 words per minute. This is a conservative static heuristic; it does not edit the EPUB or prove that a reader will visibly flash or scroll too quickly. The report's “Copyright karaoke skip” field records the status and affected spine indices.
+
+“Spine items before body start” means items before the EPUB's bodymatter landmark; it does not mean they have `linear="no"`. The report lists OPF `linear="no"` items separately. A reader may still choose to open at the bodymatter landmark, so actual start behavior must be confirmed in the target reader.
 
 ### Runtime playback observations
 
