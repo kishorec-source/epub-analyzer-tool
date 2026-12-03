@@ -1,5 +1,11 @@
 # Titan EPUB Verifier
 
+![alt text](image.png)
+
+![alt text](image-1.png)
+
+![alt text](image-2.png)
+
 pnpm monorepo for EPUB verification experiments and the production-oriented verifier application.
 
 ## Applications
@@ -32,7 +38,7 @@ pnpm build
 
 See [`.github/copilot-instructions.md`](.github/copilot-instructions.md). In particular, LCP and OIDC secrets remain backend-only in AWS Secrets Manager/KMS, and TTR-520 compliance requires evidence-backed checks.
 
-## ============================================== Run the app ==============================================
+## ============================== Run the app locally ==============================
 
 # 1. Prerequisites: Node 22+, pnpm 10, and Docker Desktop running
 
