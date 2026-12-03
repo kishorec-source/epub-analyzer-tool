@@ -169,6 +169,53 @@ describe('EPUB structural analyzer', () => {
     expect(result.findings.some((finding) => finding.checkId === 'KARAOKE-003')).toBe(true);
     expect(result.profile.karaoke.timingIssues).toBe(0);
   });
+  it('recommends skipping copyright karaoke with extremely fast highlighted text', async () => {
+    const data = epubWithOverlay(
+      '<html><body><div class="copyright"><p><span id="copyright-line" class="sentence">Copyright © 2024. All rights reserved.</span></p></div><h1 id="chapter-start">Chapter</h1><span id="chapter-line" class="sentence">Narrated chapter text.</span></body></html>',
+      '<smil><body><seq><par><text src="chapter.xhtml#copyright-line"/><audio src="audio.mp3" clipBegin="0s" clipEnd="0.026s"/></par><par><text src="chapter.xhtml#chapter-line"/><audio src="audio.mp3" clipBegin="0.026s" clipEnd="1.5s"/></par></seq></body></smil>',
+    );
+    const result = await analyzeEpub(await writeEpub(data), { maxUncompressedBytes: 10_000_000 });
+    const assessment = result.profile.frontMatter.copyrightKaraoke;
+    const finding = result.findings.find((item) => item.checkId === 'KARAOKE-005');
+
+    expect(assessment?.status).toBe('abnormal');
+    expect(assessment?.skipRecommended).toBe(true);
+    expect(assessment?.spineIndices).toEqual([0]);
+    expect(assessment?.targetCount).toBe(1);
+    expect(assessment?.rapidTargetCount).toBe(1);
+    expect(assessment?.maxEstimatedWordsPerMinute).toBeGreaterThan(300);
+    expect(finding?.severity).toBe('Warning');
+    expect(finding?.details?.[0]).toContain('0.026 sec');
+  });
+  it('recommends skipping copyright text that has no mapped karaoke targets when the book is narrated', async () => {
+    const data = epubWithOverlay(
+      '<html><body><div class="copyright"><p>Copyright © 2024. All rights reserved.</p></div><h1 id="chapter-start">Chapter</h1><span id="chapter-line" class="sentence">Narrated chapter text.</span></body></html>',
+      '<smil><body><seq><par><text src="chapter.xhtml#chapter-line"/><audio src="audio.mp3" clipBegin="0s" clipEnd="1.5s"/></par></seq></body></smil>',
+    );
+    const result = await analyzeEpub(await writeEpub(data), { maxUncompressedBytes: 10_000_000 });
+
+    expect(result.profile.frontMatter.copyrightKaraoke?.status).toBe('insufficient');
+    expect(result.profile.frontMatter.copyrightKaraoke?.skipRecommended).toBe(true);
+    expect(result.profile.frontMatter.copyrightKaraoke?.targetCount).toBe(0);
+    expect(result.findings.some((item) => item.checkId === 'KARAOKE-005')).toBe(true);
+  });
+  it('does not recommend skipping an un-narrated copyright area', async () => {
+    const zip = new AdmZip(epub());
+    zip.updateFile('OEBPS/chapter.xhtml', Buffer.from('<html lang="en"><body><div class="copyright">Copyright © 2024. All rights reserved.</div><h1 id="chapter-start">Chapter</h1></body></html>'));
+    const result = await analyzeEpub(await writeEpub(zip.toBuffer()), { maxUncompressedBytes: 10_000_000 });
+
+    expect(result.profile.frontMatter.copyrightKaraoke?.status).toBe('not-narrated');
+    expect(result.profile.frontMatter.copyrightKaraoke?.skipRecommended).toBe(false);
+    expect(result.findings.some((item) => item.checkId === 'KARAOKE-005')).toBe(false);
+  });
+  it('does not classify ordinary discussion of copyright as a copyright page', async () => {
+    const zip = new AdmZip(epub());
+    zip.updateFile('OEBPS/chapter.xhtml', Buffer.from('<html lang="en"><body><p>Creative Commons gives creators tools to make a choice about copyright.</p><h1 id="chapter-start">Chapter</h1></body></html>'));
+    const result = await analyzeEpub(await writeEpub(zip.toBuffer()), { maxUncompressedBytes: 10_000_000 });
+
+    expect(result.profile.frontMatter.copyrightKaraoke?.status).toBe('not-detected');
+    expect(result.findings.some((item) => item.checkId === 'KARAOKE-005')).toBe(false);
+  });
   it('identifies word-level highlights and warns on overlapping audio clips', async () => {
     const data = epubWithOverlay(
       '<html><body><p><span id="word-1" class="word">First</span><span id="word-2" class="word">word</span></p></body></html>',

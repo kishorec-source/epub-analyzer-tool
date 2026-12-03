@@ -9,9 +9,9 @@ import { HttpError } from './errors.js';
 import { readSecretJson } from './services/secrets.js';
 
 const permissions: Record<Role, Set<string>> = {
-  admin: new Set(['analyses:create', 'analyses:read', 'analyses:delete', 'reports:export', 'users:manage']),
-  editor: new Set(['analyses:create', 'analyses:read', 'reports:export']),
-  support: new Set(['analyses:read', 'reports:export']),
+  admin: new Set(['analyses:create', 'analyses:read', 'analyses:delete', 'reports:export', 'reports:annotate', 'users:manage']),
+  editor: new Set(['analyses:create', 'analyses:read', 'reports:export', 'reports:annotate']),
+  support: new Set(['analyses:read', 'reports:export', 'reports:annotate']),
   viewer: new Set(['analyses:read']),
 };
 

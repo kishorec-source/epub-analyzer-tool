@@ -56,6 +56,13 @@ interface TextTarget {
   fragment: string | null;
 }
 
+interface PageNumberListEntry {
+  source: 'nav' | 'ncx';
+  base: string;
+  href: string;
+  pageNumber: string;
+}
+
 export interface DaisyAnalysisResult {
   profile: DaisyProfile;
   findings: Omit<Finding, 'id'>[];
@@ -362,6 +369,27 @@ export function analyzeDaisyArchive(archive: EpubArchive): DaisyAnalysisResult {
   const nccPageLinkCount = pageListNav ? (pageListNav[2]?.match(/<a\b/gi) ?? []).length : 0;
   const ncxHasPageList = /<pageList\b/i.test(ncxText);
   const ncxPageTargetCount = [...ncxText.matchAll(/<pageTarget\b/gi)].length;
+  const navPageEntries: PageNumberListEntry[] = pageListNav
+    ? [...(pageListNav[2] ?? '').matchAll(/<a\b([^>]*?)(?:\/>|>([\s\S]*?)<\/a\s*>)/gi)].map((match) => ({
+      source: 'nav',
+      base: posix.dirname(nccPath ?? ''),
+      href: htmlAttr(match[1] ?? '', 'href') ?? '',
+      pageNumber: stripMarkup(match[2] ?? ''),
+    }))
+    : [];
+  const ncxPageList = ncxText.match(/<pageList\b[^>]*>([\s\S]*?)<\/pageList\s*>/i)?.[1] ?? '';
+  const ncxPageEntries: PageNumberListEntry[] = [...ncxPageList.matchAll(/<pageTarget\b([^>]*?)(?:\/>|>([\s\S]*?)<\/pageTarget\s*>)/gi)].map((match) => {
+    const body = match[2] ?? '';
+    const navLabel = body.match(/<navLabel\b[^>]*>([\s\S]*?)<\/navLabel\s*>/i)?.[1] ?? '';
+    const textLabel = navLabel.match(/<text\b[^>]*>([\s\S]*?)<\/text\s*>/i)?.[1] ?? navLabel;
+    const contentAttrs = body.match(/<content\b([^>]*)\/?\s*>/i)?.[1] ?? '';
+    return {
+      source: 'ncx',
+      base: posix.dirname(ncxItem?.path ?? ''),
+      href: htmlAttr(contentAttrs, 'src') ?? '',
+      pageNumber: htmlAttr(match[1] ?? '', 'value') ?? stripMarkup(textLabel),
+    };
+  });
   const landmarks: Record<string, string | null> = Object.fromEntries(landmarkTypes.map((type) => [type, null]));
   for (const match of nccText.matchAll(/<a\b([^>]*)>/gi)) {
     const attrs = match[1] ?? '';
@@ -452,18 +480,24 @@ export function analyzeDaisyArchive(archive: EpubArchive): DaisyAnalysisResult {
     nonLinearSpineIndices,
   };
 
-  const pageMarkers: Array<{ page: string; spineIndex: number | null; position: number }> = [];
+  const pageMarkers: Array<{ page: string; id: string | null; file: string; spineIndex: number | null; position: number }> = [];
   const spineIndexByPath = new Map(spine.map((item) => [item.path, item.index]));
   for (const entry of xhtmlEntries) {
-    const raw = xhtmlTexts.get(cleanPath(entry.name)) ?? '';
-    const spineIndex = spineIndexByPath.get(cleanPath(entry.name)) ?? null;
-    for (const match of raw.matchAll(/<span\b([^>]*)>([\s\S]*?)<\/span\s*>/gi)) {
-      const attrs = match[1] ?? '';
-      const classes = htmlAttr(attrs, 'class') ?? '';
-      const epubType = htmlAttr(attrs, 'epub:type') ?? '';
+    const file = cleanPath(entry.name);
+    const raw = xhtmlTexts.get(file) ?? '';
+    const spineIndex = spineIndexByPath.get(file) ?? null;
+    for (const match of raw.matchAll(/<(span|a)\b([^>]*)>([\s\S]*?)<\/\1\s*>/gi)) {
+      const elementAttrs = match[2] ?? '';
+      const classes = htmlAttr(elementAttrs, 'class') ?? '';
+      const epubType = htmlAttr(elementAttrs, 'epub:type') ?? '';
       if (!/(?:^|\s)page-(?:normal|front|special)(?:\s|$)/i.test(classes) && !epubType.split(/\s+/).includes('pagebreak')) continue;
-      const page = stripMarkup(match[2] ?? '').trim();
-      pageMarkers.push({ page: page || htmlAttr(attrs, 'id') || '', spineIndex, position: match.index ?? 0 });
+      const id = htmlAttr(elementAttrs, 'id');
+      const page = stripMarkup(match[3] ?? '').trim() ||
+        htmlAttr(elementAttrs, 'title') ||
+        htmlAttr(elementAttrs, 'aria-label') ||
+        id ||
+        '';
+      pageMarkers.push({ page, id, file, spineIndex, position: match.index ?? 0 });
     }
   }
   pageMarkers.sort((left, right) =>
@@ -479,6 +513,69 @@ export function analyzeDaisyArchive(archive: EpubArchive): DaisyAnalysisResult {
   }
   const pageListMismatch = (nccPageList !== ncxHasPageList) ||
     (nccPageList && ncxHasPageList && nccPageLinkCount !== ncxPageTargetCount);
+  const pageNumberEntries = [...navPageEntries, ...ncxPageEntries];
+  const markersByTarget = new Map<string, typeof pageMarkers>();
+  for (const marker of pageMarkers) {
+    if (!marker.id) continue;
+    const key = `${marker.file}#${marker.id}`;
+    markersByTarget.set(key, [...(markersByTarget.get(key) ?? []), marker]);
+  }
+  const mappingIssues: DaisyProfile['pageBreaks']['pageNumberMapping']['issues'] = [];
+  let comparedCount = 0;
+  let mismatchCount = 0;
+  let unverifiedCount = 0;
+  for (const entry of pageNumberEntries) {
+    const recordUnverified = (): void => {
+      unverifiedCount += 1;
+      if (mappingIssues.length < 100) {
+        mappingIssues.push({
+          source: entry.source,
+          status: 'unverified',
+          href: entry.href || '(missing href)',
+          tocPageNumber: entry.pageNumber || '(missing label)',
+          rawPageNumber: null,
+        });
+      }
+    };
+    if (!entry.href || !entry.pageNumber || isExternalReference(entry.href)) {
+      recordUnverified();
+      continue;
+    }
+    const target = resolveTarget(entry.base, entry.href);
+    const markers = target.fragment ? markersByTarget.get(`${target.file}#${target.fragment}`) ?? [] : [];
+    if (markers.length !== 1 || !markers[0]?.page) {
+      recordUnverified();
+      continue;
+    }
+    const rawPageNumber = markers[0].page;
+    comparedCount += 1;
+    if (normalizePageNumber(entry.pageNumber) === normalizePageNumber(rawPageNumber)) continue;
+    mismatchCount += 1;
+    if (mappingIssues.length < 100) {
+      mappingIssues.push({
+        source: entry.source,
+        status: 'mismatch',
+        href: entry.href,
+        tocPageNumber: entry.pageNumber,
+        rawPageNumber,
+      });
+    }
+  }
+  const hasPageList = nccPageList || ncxHasPageList;
+  const pageNumberMapping: DaisyProfile['pageBreaks']['pageNumberMapping'] = {
+    status: !hasPageList
+      ? 'not-present'
+      : mismatchCount
+        ? 'mismatch'
+        : unverifiedCount || pageNumberEntries.length === 0
+          ? 'unverified'
+          : 'in-sync',
+    entryCount: pageNumberEntries.length,
+    comparedCount,
+    mismatchCount,
+    unverifiedCount,
+    issues: mappingIssues,
+  };
   profile.pageBreaks = {
     total: pageMarkers.length,
     firstPageNumber: pageMarkers[0]?.page ?? null,
@@ -491,7 +588,22 @@ export function analyzeDaisyArchive(archive: EpubArchive): DaisyAnalysisResult {
     ncxHasPageList,
     ncxPageTargetCount,
     pageListMismatch,
+    pageNumberMapping,
   };
+  if (pageNumberMapping.mismatchCount) {
+    const examples = pageNumberMapping.issues
+      .filter((issue) => issue.status === 'mismatch')
+      .slice(0, 5)
+      .map((issue) => `${issue.source} ${issue.href}: TOC ${issue.tocPageNumber} -> raw ${issue.rawPageNumber}`)
+      .join('; ');
+    add(
+      'DAISY-PAGE-003',
+      'Warning',
+      `${pageNumberMapping.mismatchCount} page-list target(s) label a different number than the linked raw pagebreak marker.`,
+      examples || packagePath,
+      'Align each nav page-list or NCX pageTarget label with the page number on its linked XHTML pagebreak anchor.',
+    );
+  }
 
   const imageEntries = archive.entries.filter((entry) => isImage(entry.name));
   const imageBytes = imageEntries.reduce((sum, entry) => sum + entry.uncompressedSize, 0);
@@ -673,6 +785,14 @@ function emptyProfile(): DaisyProfile {
       ncxHasPageList: false,
       ncxPageTargetCount: 0,
       pageListMismatch: false,
+      pageNumberMapping: {
+        status: 'not-present',
+        entryCount: 0,
+        comparedCount: 0,
+        mismatchCount: 0,
+        unverifiedCount: 0,
+        issues: [],
+      },
     },
     karaoke: {
       spineItemsTotal: 0,
@@ -944,6 +1064,14 @@ function elementEnd(raw: string, match: RegExpExecArray): number {
 
 function stripMarkup(value: string): string {
   return value.replace(/<[^>]*>/g, '').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').trim();
+}
+
+function normalizePageNumber(value: string): string {
+  const normalized = stripMarkup(value).replace(/\s+/g, ' ').trim();
+  if (!normalized) return '';
+  const match = normalized.match(/(?:^|[^a-z0-9])(\d+|[ivxlcdm]+)(?:$|[^a-z0-9])/i);
+  if (!match?.[1]) return normalized.toLocaleLowerCase();
+  return /^\d+$/.test(match[1]) ? String(Number(match[1])) : match[1].toLocaleLowerCase();
 }
 
 function rasterDimensions(data: Buffer, path: string): { width: number; height: number } | null {

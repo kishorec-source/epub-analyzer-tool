@@ -1,9 +1,11 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import type {
   Analysis,
+  CopyrightKaraokeAssessment,
   Finding,
   Page,
   Role,
+  RuntimeObservationInput,
   SourceType,
   User,
 } from '../shared/contracts';
@@ -45,14 +47,20 @@ export function App() {
     total: 0,
   });
   const [busy, setBusy] = useState(false);
+  const [queueRefreshing, setQueueRefreshing] = useState(false);
+  const [deletingAnalysisId, setDeletingAnalysisId] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  const [runtimeNotice, setRuntimeNotice] = useState<string>();
+  const [runtimeBusy, setRuntimeBusy] = useState(false);
   const reportRef = useRef<HTMLElement | null>(null);
   const shouldScrollToReport = useRef(false);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const analysesRequestId = useRef(0);
 
   const loadAnalyses = useCallback(async (page = 1) => {
+    const requestId = ++analysesRequestId.current;
     const value = await api.analyses(page);
-    setAnalyses(value);
+    if (requestId === analysesRequestId.current) setAnalyses(value);
   }, []);
   useEffect(() => {
     api
@@ -110,6 +118,59 @@ export function App() {
   const pageFindings = async (page: number) => {
     if (selected) setFindings(await api.findings(selected.id, page));
   };
+  const refreshQueue = async () => {
+    setQueueRefreshing(true);
+    setNotice(undefined);
+    try {
+      await loadAnalyses(1);
+      setNotice('Verification queue refreshed.');
+    } catch (error) {
+      setNotice(
+        error instanceof Error
+          ? `Could not refresh verification queue: ${error.message}`
+          : 'Could not refresh verification queue.',
+      );
+    } finally {
+      setQueueRefreshing(false);
+    }
+  };
+  const submitRuntimeObservation = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!selected) return;
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    const outcome = values.get('outcome');
+    if (outcome !== 'passed' && outcome !== 'failed' && outcome !== 'blocked') {
+      setRuntimeNotice('Choose a test outcome.');
+      return;
+    }
+    const field = (name: string) => String(values.get(name) ?? '').trim();
+    const observation: RuntimeObservationInput = {
+      outcome,
+      reader: field('reader'),
+      version: field('version'),
+      location: field('location'),
+      steps: field('steps'),
+      expected: field('expected'),
+      actual: field('actual'),
+    };
+    setRuntimeBusy(true);
+    setRuntimeNotice(undefined);
+    try {
+      await api.addRuntimeObservation(selected.id, observation);
+      form.reset();
+      try {
+        setFindings(await api.findings(selected.id, 1));
+        setRuntimeNotice('Runtime playback result added to the report.');
+      } catch {
+        setRuntimeNotice('Result saved, but the report could not be refreshed. Refresh the report to see it.');
+      }
+    } catch (error) {
+      setRuntimeNotice(error instanceof Error ? error.message : 'Could not save runtime playback result.');
+    } finally {
+      setRuntimeBusy(false);
+    }
+  };
   const deleteAnalysis = async (analysis: Analysis) => {
     if (
       !window.confirm(
@@ -117,18 +178,34 @@ export function App() {
       )
     )
       return;
+    setDeletingAnalysisId(analysis.id);
+    setNotice(undefined);
     try {
       await api.deleteAnalysis(analysis.id);
+      setAnalyses((current) => ({
+        ...current,
+        items: current.items.filter((item) => item.id !== analysis.id),
+        total: Math.max(0, current.total - 1),
+      }));
       if (selected?.id === analysis.id) {
         setSelected(undefined);
         setFindings({ items: [], page: 1, pageSize: 20, total: 0 });
       }
-      setNotice(`Deleted “${analysis.title}”`);
-      await loadAnalyses(1);
+      try {
+        await loadAnalyses(1);
+        setNotice(`Deleted “${analysis.title}”`);
+      } catch (error) {
+        const detail = error instanceof Error ? `: ${error.message}` : '.';
+        setNotice(
+          `Deleted “${analysis.title}”, but could not refresh the verification queue${detail}`,
+        );
+      }
     } catch (error) {
       setNotice(
         error instanceof Error ? error.message : 'Could not delete report',
       );
+    } finally {
+      setDeletingAnalysisId(undefined);
     }
   };
 
@@ -255,10 +332,11 @@ export function App() {
                 </button>
                 <button
                   className="secondary"
-                  onClick={() => void loadAnalyses(1)}
+                  disabled={queueRefreshing || Boolean(deletingAnalysisId)}
+                  onClick={() => void refreshQueue()}
                   type="button"
                 >
-                  Refresh
+                  {queueRefreshing ? 'Refreshing…' : 'Refresh'}
                 </button>
               </div>
             </div>
@@ -293,7 +371,11 @@ export function App() {
                     <button
                       aria-label={`Delete ${item.title}`}
                       className="analysis-delete"
-                      disabled={item.status === 'running'}
+                      disabled={
+                        item.status === 'running' ||
+                        queueRefreshing ||
+                        Boolean(deletingAnalysisId)
+                      }
                       onClick={() => void deleteAnalysis(item)}
                       title={
                         item.status === 'running'
@@ -302,7 +384,7 @@ export function App() {
                       }
                       type="button"
                     >
-                      Delete
+                        {deletingAnalysisId === item.id ? 'Deleting…' : 'Delete'}
                     </button>
                   )}
                 </div>
@@ -490,6 +572,22 @@ export function App() {
                         ['Front-matter landmarks', Object.entries(selected.profile.daisyProfile.frontMatter.landmarks).filter(([, href]) => href).map(([type, href]) => `${type}: ${href}`).join('; ') || 'None'],
                         ['Print page breaks', `${selected.profile.daisyProfile.pageBreaks.total} (${selected.profile.daisyProfile.pageBreaks.firstPageNumber ?? '—'}–${selected.profile.daisyProfile.pageBreaks.lastPageNumber ?? '—'}); front ${selected.profile.daisyProfile.pageBreaks.frontMatterCount}, body ${selected.profile.daisyProfile.pageBreaks.bodyMatterCount}`],
                         ['Page-list parity', selected.profile.daisyProfile.pageBreaks.pageListMismatch ? 'Mismatch' : 'In sync or not present'],
+                        ['TOC/raw page numbering', selected.profile.daisyProfile.pageBreaks.pageNumberMapping
+                          ? selected.profile.daisyProfile.pageBreaks.pageNumberMapping.status === 'in-sync'
+                            ? `In sync (${selected.profile.daisyProfile.pageBreaks.pageNumberMapping.comparedCount}/${selected.profile.daisyProfile.pageBreaks.pageNumberMapping.entryCount} entries)`
+                            : selected.profile.daisyProfile.pageBreaks.pageNumberMapping.status === 'mismatch'
+                              ? `Mismatch (${selected.profile.daisyProfile.pageBreaks.pageNumberMapping.mismatchCount} of ${selected.profile.daisyProfile.pageBreaks.pageNumberMapping.comparedCount} compared entries)`
+                              : selected.profile.daisyProfile.pageBreaks.pageNumberMapping.status === 'unverified'
+                                ? `Unverified (${selected.profile.daisyProfile.pageBreaks.pageNumberMapping.unverifiedCount} entry/entries could not be checked)`
+                                : 'No page-list mapping'
+                          : 'Not evaluated by this analyzer version.'],
+                        ['Page-number mismatch hrefs', selected.profile.daisyProfile.pageBreaks.pageNumberMapping
+                          ? selected.profile.daisyProfile.pageBreaks.pageNumberMapping.issues
+                            .filter((issue) => issue.status === 'mismatch')
+                            .slice(0, 20)
+                            .map((issue) => `${issue.source} ${issue.href}: TOC ${issue.tocPageNumber} -> raw ${issue.rawPageNumber}`)
+                            .join('; ') || 'None'
+                          : 'Not evaluated by this analyzer version.'],
                         ['Spine items with SMIL', `${selected.profile.daisyProfile.karaoke.spineItemsWithOverlay}/${selected.profile.daisyProfile.karaoke.spineItemsTotal}`],
                         ['SMIL durations', Object.entries(selected.profile.daisyProfile.karaoke.chapterDurationsSec).map(([href, seconds]) => `${href}: ${seconds.toFixed(2)} sec`).join('; ') || 'None'],
                         ['Uninspected SMIL files', selected.profile.daisyProfile.karaoke.smilFilesSkipped],
@@ -533,6 +631,10 @@ export function App() {
                     [
                       'Copyright placement',
                       selected.profile.frontMatter.copyrightPlacement,
+                    ],
+                    [
+                      'Copyright karaoke skip',
+                      formatCopyrightKaraoke(selected.profile.frontMatter.copyrightKaraoke),
                     ],
                     [
                       'Skipped spine indices',
@@ -739,6 +841,13 @@ export function App() {
                 );
               })}
             </div>
+            {selected.status === 'completed' && user.role !== 'viewer' && (
+              <RuntimeObservationForm
+                busy={runtimeBusy}
+                notice={runtimeNotice}
+                onSubmit={submitRuntimeObservation}
+              />
+            )}
             <div className="table-wrap">
               <table>
                 <thead>
@@ -816,6 +925,72 @@ export function App() {
         {user.role === 'admin' && <AdminPanel />}
       </main>
     </div>
+  );
+}
+
+function RuntimeObservationForm({
+  busy,
+  notice,
+  onSubmit,
+}: {
+  busy: boolean;
+  notice?: string;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+}) {
+  return (
+    <section className="runtime-observation" aria-labelledby="runtime-observation-title">
+      <h3 id="runtime-observation-title">Runtime playback test</h3>
+      <p>
+        Run this manually in the target reader. The verifier records results but
+        does not execute audio playback.
+      </p>
+      <details>
+        <summary>Suggested pause/resume checks</summary>
+        <ol>
+          <li>Start playback at the reported page and check text/audio alignment.</li>
+          <li>Pause and resume at least twice, including near a page boundary.</li>
+          <li>Check that playback advances and note whether direct page navigation recovers it.</li>
+        </ol>
+      </details>
+      <form className="runtime-observation-form" onSubmit={onSubmit}>
+        <label>
+          Outcome
+          <select defaultValue="failed" name="outcome">
+            <option value="passed">Passed</option>
+            <option value="failed">Failed</option>
+            <option value="blocked">Blocked</option>
+          </select>
+        </label>
+        <label>
+          Reader / app
+          <input maxLength={160} name="reader" placeholder="Optional if unknown" />
+        </label>
+        <label>
+          Version
+          <input maxLength={80} name="version" placeholder="Optional" />
+        </label>
+        <label>
+          Page or location
+          <input maxLength={160} name="location" placeholder="e.g. print pages 30–31" />
+        </label>
+        <label>
+          Reproduction steps
+          <textarea maxLength={2000} name="steps" required rows={3} />
+        </label>
+        <label>
+          Expected behavior
+          <textarea maxLength={1500} name="expected" rows={2} />
+        </label>
+        <label>
+          Observed behavior
+          <textarea maxLength={2000} name="actual" required rows={3} />
+        </label>
+        <button className="primary-button" disabled={busy} type="submit">
+          {busy ? 'Saving…' : 'Add result to report'}
+        </button>
+      </form>
+      {notice && <div className="notice" role="status">{notice}</div>}
+    </section>
   );
 }
 
@@ -1027,6 +1202,28 @@ function Stat({ label, value }: { label: string; value: number }) {
       <small>Current workspace</small>
     </div>
   );
+}
+function formatCopyrightKaraoke(
+  assessment: CopyrightKaraokeAssessment | undefined,
+): string {
+  if (!assessment) return 'Not evaluated by this analyzer version.';
+  const spine = assessment.spineIndices.length
+    ? `spine item(s) ${assessment.spineIndices.join(', ')}`
+    : 'the copyright area';
+  switch (assessment.status) {
+    case 'not-detected':
+      return 'No copyright area detected in the reading-order spine.';
+    case 'not-narrated':
+      return 'No karaoke overlays found for the copyright area.';
+    case 'adequate':
+      return `No skip recommendation (${assessment.targetCount} mapped target(s)).`;
+    case 'insufficient':
+      return `Skip recommended — insufficient karaoke coverage in ${spine} (${assessment.targetCount} mapped target(s)).`;
+    case 'abnormal':
+      return `Skip recommended — ${assessment.rapidTargetCount}/${assessment.targetCount} target(s) are too fast${assessment.maxEstimatedWordsPerMinute === null ? '' : ` (max ~${Math.round(assessment.maxEstimatedWordsPerMinute)} words/min)`}.`;
+    case 'unverified':
+      return 'Unverified — one or more copyright overlays could not be inspected.';
+  }
 }
 function ProfileFields({
   fields,

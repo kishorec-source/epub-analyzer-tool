@@ -4,6 +4,8 @@
 
 ![alt text](image-1.png)
 
+![alt text](image-3.png)
+
 ![alt text](image-2.png)
 
 pnpm monorepo for EPUB verification experiments and the production-oriented verifier application.

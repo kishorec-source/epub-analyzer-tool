@@ -22,6 +22,15 @@ const analysisInput = z.object({
   sourceType: z.enum(['reader-api', 'url', 'server-path']),
   sourceReference: z.string().trim().min(1).max(2048),
 });
+const runtimeObservationInput = z.object({
+  outcome: z.enum(['passed', 'failed', 'blocked']),
+  reader: z.string().trim().max(160).optional(),
+  version: z.string().trim().max(80).optional(),
+  location: z.string().trim().max(160).optional(),
+  steps: z.string().trim().min(1).max(2000),
+  expected: z.string().trim().max(1500).optional(),
+  actual: z.string().trim().min(1).max(2000),
+});
 
 router.get('/health/live', (_request, response) => response.json({ ok: true }));
 router.get('/health/ready', asyncHandler(async (_request, response) => { await pool.query('SELECT 1'); response.json({ ok: true }); }));
@@ -132,7 +141,8 @@ router.get('/analyses/:id/findings', requirePermission('analyses:read'), asyncHa
   const id = uuid.parse(request.params.id); const { page, pageSize } = paging.parse(request.query);
   const [items, count, summary] = await Promise.all([
     pool.query(`SELECT id,check_name AS "checkId",category,severity,message AS finding,file,location,suggested_fix AS remediation,details FROM findings WHERE analysis_id=$1
-      ORDER BY CASE severity WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 5 END, created_at LIMIT $2 OFFSET $3`, [id, pageSize, (page - 1) * pageSize]),
+      ORDER BY CASE WHEN check_name LIKE 'RUNTIME-%' THEN 0 ELSE 1 END,
+      CASE severity WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 5 END, created_at DESC LIMIT $2 OFFSET $3`, [id, pageSize, (page - 1) * pageSize]),
     pool.query('SELECT count(*)::int AS count FROM findings WHERE analysis_id=$1', [id]),
     pool.query(`SELECT category,
       count(*) FILTER (WHERE severity='info')::int AS info,
@@ -155,6 +165,50 @@ router.get('/analyses/:id/findings', requirePermission('analyses:read'), asyncHa
     pageSize,
     total: count.rows[0].count,
     summaries: summary.rows.map((row) => ({ category: reportCategory(row.category), info: row.info, warning: row.warning, error: row.error })),
+  });
+}));
+router.post('/analyses/:id/runtime-observations', requirePermission('reports:annotate'), asyncHandler(async (request, response) => {
+  const id = uuid.parse(request.params.id);
+  const body = runtimeObservationInput.parse(request.body);
+  const analysis = await pool.query<{ status: string }>('SELECT status FROM analyses WHERE id=$1', [id]);
+  if (!analysis.rowCount) throw new HttpError(404, 'Analysis not found');
+  if (analysis.rows[0]?.status !== 'completed') throw new HttpError(409, 'Runtime observations can only be added to completed analyses.');
+
+  const reader = body.reader || 'Reader not specified';
+  const details = [
+    'Source: tester-reported runtime observation',
+    `Outcome: ${body.outcome}`,
+    `Reader: ${reader}${body.version ? ` (${body.version})` : ''}`,
+    `Steps: ${body.steps}`,
+    ...(body.expected ? [`Expected: ${body.expected}`] : []),
+    `Observed: ${body.actual}`,
+  ];
+  const remediation = body.outcome === 'failed'
+    ? 'Reproduce on the same reader and version. Inspect reader playback state, media-overlay target order, and active highlight styling before changing EPUB content.'
+    : body.outcome === 'blocked'
+      ? 'Complete this playback test in the target reader and record the result.'
+      : 'No playback issue was observed in this recorded scenario.';
+  const result = await pool.query(`INSERT INTO findings(analysis_id,check_name,category,severity,message,location,suggested_fix,details)
+    VALUES($1,'RUNTIME-KARAOKE-001','Audio & Karaoke',$2,$3,$4,$5,$6::jsonb)
+    RETURNING id,check_name AS "checkId",category,severity,message AS finding,location,suggested_fix AS remediation,details`,
+  [
+    id,
+    body.outcome === 'failed' ? 'medium' : 'info',
+    `Tester-reported runtime karaoke test ${body.outcome}: ${reader}.`,
+    body.location || null,
+    remediation,
+    JSON.stringify(details),
+  ]);
+  const row = result.rows[0];
+  response.status(201).json({
+    id: row.id,
+    checkId: row.checkId,
+    category: reportCategory(row.category),
+    severity: reportSeverity(row.severity),
+    finding: row.finding,
+    location: row.location,
+    remediation: row.remediation,
+    details: Array.isArray(row.details) ? row.details.filter((detail: unknown): detail is string => typeof detail === 'string') : [],
   });
 }));
 router.get('/analyses/:id/export.csv', requirePermission('reports:export'), asyncHandler(async (request, response) => {

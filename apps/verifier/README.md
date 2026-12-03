@@ -7,7 +7,7 @@ Production-oriented React/Vite and Express/TypeScript application in `apps/verif
 - Queue EPUB jobs from a Reader API book ID, public HTTP(S) URL, or absolute server path.
 - Structural checks: mimetype, container/package document, EPUB version, required metadata, manifest resources, spine references, and navigation declaration.
 - Media Overlay analysis reports the actual SMIL text-target granularity (word, sentence, phrase, paragraph, or mixed), per-granularity counts, and invalid/backward/overlapping clip timing that can contribute to audio-text boundary errors.
-- DAISY architecture analysis classifies Learning Ally Pipeline Narrator and Classic Audio templates, locates front-matter boundaries, compares print page lists, validates spine/SMIL references, reports karaoke-target granularity, and summarizes image, provenance, and accessibility risks. The same normalized `daisyProfile` is included in reports and CSV exports.
+- DAISY architecture analysis classifies Learning Ally Pipeline Narrator and Classic Audio templates, locates front-matter boundaries, compares print page lists and their TOC/NCX href labels against raw XHTML pagebreak anchors, validates spine/SMIL references, reports karaoke-target granularity, and summarizes image, provenance, and accessibility risks. The same normalized `daisyProfile` is included in reports and CSV exports.
 - PostgreSQL-backed users, OIDC transactions, sessions, analyses, and normalized findings.
 - Cursor-independent report paging, analysis paging, and CSV export. CSV values are quoted and formula-prefixed fields are neutralized.
 - Generic OIDC authorization-code flow with PKCE/nonce, JWKS verification, HttpOnly sessions, and bearer-token support for trusted frontends.
@@ -22,11 +22,17 @@ The verifier statically inspects EPUB 3 Media Overlay SMIL, resolving overlay de
 
 The verifier is not an EPUB playback engine: it cannot reproduce pause/resume clock drift, audio buffering latency, reader pagination, or page-transition state races. Those require runtime tests in the target reader with `audio.currentTime` as the playback clock, immediate resynchronization on play/pause/seek, and guarded spine/page transitions. No claim of runtime playback validation is made by these static checks.
 
+The report also scans copyright/front-matter text found in the OPF reading-order spine and inspects its matching Media Overlay targets. `KARAOKE-005` recommends skipping the copyright area during karaoke when it has no usable mapped targets despite other narration, or when a text target of at least three words is timed below 100 ms or above an estimated 300 words per minute. This is a conservative static heuristic; it does not edit the EPUB or prove that a reader will visibly flash or scroll too quickly. The report's “Copyright karaoke skip” field records the status and affected spine indices.
+
+### Runtime playback observations
+
+Completed reports let admins, editors, and support users record a manual playback result from the target reader: outcome, reader/version, location, reproduction steps, expected behavior, and observed behavior. These entries are labeled as tester-reported and appear in Audio & Karaoke findings and CSV exports. The verifier does not control a reader or automatically verify the reported behavior; use the suggested pause/resume checks in the report form and keep the target reader details with each result.
+
 ### DAISY analysis coverage and memory
 
 The archive reader streams every ZIP entry to validate declared sizes while retaining at most 32 MiB of text resources and 8 MiB of image headers for analysis. DAISY image-byte and image-count metrics use ZIP directory metadata; XHTML-level metrics use retained text and the report explicitly counts XHTML resources skipped by the retention limits. This is a bounded-memory full archive scan, not a 2 MiB total-read guarantee. Raster dimensions are inspected only when an image header is retained.
 
-Static diagnostics cover OCF mimetype placement, duplicate archive/package/document ids, required OPF metadata, manifest/spine consistency, XML well-formedness and undeclared entities, navigation targets and print page lists, media-overlay resources/timing/highlight CSS, image/layout risks, and selected accessibility metadata and semantics, including common footnote/pagebreak role mappings. These checks complement but do not replace EPUBCheck or DAISY Ace. Complex CSS color contrast and exhaustive `epub:type`/ARIA role mapping are not inferred because reliable results require style-cascade and semantic review; use an accessibility audit for those checks.
+Static diagnostics cover OCF mimetype placement, duplicate archive/package/document ids, required OPF metadata, manifest/spine consistency, XML well-formedness and undeclared entities, navigation targets and print page lists, media-overlay resources/timing/highlight CSS, image/layout risks, and selected accessibility metadata and semantics, including common footnote/pagebreak role mappings. TOC/raw page-number parity compares page-list or NCX labels with the number in the linked XHTML pagebreak element; unresolved targets are reported as unverified, and definite label differences produce a warning with the href and both numbers. This cannot determine pagination rendered by an individual reading system and complements, but does not replace, EPUBCheck or DAISY Ace. Complex CSS color contrast and exhaustive `epub:type`/ARIA role mapping are not inferred because reliable results require style-cascade and semantic review; use an accessibility audit for those checks.
 
 ## Local setup
 
@@ -85,6 +91,7 @@ The included task definition is a deliberately explicit deployment template, not
 - `POST /api/analyses/upload` (raw EPUB body, streamed and size-limited)
 - `GET /api/analyses/:id`
 - `GET /api/analyses/:id/findings?page=&pageSize=`
+- `POST /api/analyses/:id/runtime-observations` (admin/editor/support; manual runtime test result)
 - `GET /api/analyses/:id/export.csv`
 - `GET /api/users`, `PATCH /api/users/:id/role` (admin)
 - `GET /auth/login`, `GET /auth/callback`, `POST /auth/logout`

@@ -1,4 +1,4 @@
-import type { Analysis, Finding, Page, Role, User } from '../shared/contracts';
+import type { Analysis, Finding, Page, Role, RuntimeObservationInput, User } from '../shared/contracts';
 
 export class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -17,6 +17,7 @@ export const api = {
   analyses: (page = 1) => request<Page<Analysis>>(`/api/analyses?page=${page}&pageSize=12`),
   analysis: (id: string) => request<Analysis>(`/api/analyses/${id}`),
   findings: (id: string, page = 1) => request<Page<Finding>>(`/api/analyses/${id}/findings?page=${page}&pageSize=20`),
+  addRuntimeObservation: (id: string, body: RuntimeObservationInput) => request<Finding>(`/api/analyses/${id}/runtime-observations`, { method: 'POST', body: JSON.stringify(body) }),
   create: (body: unknown) => request<Analysis>('/api/analyses', { method: 'POST', body: JSON.stringify(body) }),
   deleteAnalysis: (id: string) => request<void>(`/api/analyses/${id}`, { method: 'DELETE' }),
   upload: (file: File) => request<Analysis>('/api/analyses/upload', {

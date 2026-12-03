@@ -15,7 +15,15 @@ export type ReportCategory =
 
 export interface User { id: string; email: string; name: string; role: Role }
 export interface KaraokeProfile { hasMediaOverlays: boolean; granularity: string; granularityCounts: { word: number; sentence: number; phrase: number; paragraph: number }; coveragePercent: number; totalDurationSec: number; brokenSmilRefs: number; timingIssues: number }
-export interface FrontMatterProfile { copyrightPlacement: 'standalone_spine' | 'inline' | 'none' | 'unknown'; skippedSpineIndices: number[]; bodyStartHref: string | null; bodyStartFragment: string | null; hasBodymatterLandmark: boolean; hasCopyrightLandmark: boolean; hasPageList: boolean; tocCoveragePercent: number }
+export interface CopyrightKaraokeAssessment {
+	status: 'not-detected' | 'not-narrated' | 'adequate' | 'insufficient' | 'abnormal' | 'unverified';
+	skipRecommended: boolean;
+	spineIndices: number[];
+	targetCount: number;
+	rapidTargetCount: number;
+	maxEstimatedWordsPerMinute: number | null;
+}
+export interface FrontMatterProfile { copyrightPlacement: 'standalone_spine' | 'inline' | 'none' | 'unknown'; skippedSpineIndices: number[]; bodyStartHref: string | null; bodyStartFragment: string | null; hasBodymatterLandmark: boolean; hasCopyrightLandmark: boolean; hasPageList: boolean; tocCoveragePercent: number; copyrightKaraoke?: CopyrightKaraokeAssessment }
 export interface MediaLoadRiskProfile { severity: ReportSeverity; totalImages: number; maxImagesPerSpine: number; missingImgDimensions: number; requiresStreamedResources: boolean }
 export interface AccessibilityProfile { accessMode: string[]; accessModeSufficient: string[]; accessibilityFeature: string[]; accessibilityHazard: string[]; accessibilitySummary: string | null }
 export interface SpineItemProfile { index: number; id: string; href: string; linear: boolean; mediaOverlayHref: string | null; imageCount: number; xhtmlBytes: number; audioDurationSec: number | null }
@@ -30,6 +38,21 @@ export interface DaisyFrontMatterProfile {
 	detectedClasses: string[];
 	nonLinearSpineIndices: number[];
 }
+export interface DaisyPageNumberMappingIssue {
+	source: 'nav' | 'ncx';
+	status: 'mismatch' | 'unverified';
+	href: string;
+	tocPageNumber: string;
+	rawPageNumber: string | null;
+}
+export interface DaisyPageNumberMappingProfile {
+	status: 'not-present' | 'in-sync' | 'mismatch' | 'unverified';
+	entryCount: number;
+	comparedCount: number;
+	mismatchCount: number;
+	unverifiedCount: number;
+	issues: DaisyPageNumberMappingIssue[];
+}
 export interface DaisyPageBreakProfile {
 	total: number;
 	firstPageNumber: string | null;
@@ -42,6 +65,7 @@ export interface DaisyPageBreakProfile {
 	ncxHasPageList: boolean;
 	ncxPageTargetCount: number;
 	pageListMismatch: boolean;
+	pageNumberMapping: DaisyPageNumberMappingProfile;
 }
 export interface DaisyKaraokeProfile {
 	spineItemsTotal: number;
@@ -135,3 +159,13 @@ export interface Finding { id: string; checkId: string; category: ReportCategory
 export interface FindingCategorySummary { category: ReportCategory; info: number; warning: number; error: number }
 export interface Page<T> { items: T[]; page: number; pageSize: number; total: number; summaries?: FindingCategorySummary[] }
 export interface CreateAnalysis { title?: string; sourceType: SourceType; sourceReference: string }
+export type RuntimeObservationOutcome = 'passed' | 'failed' | 'blocked';
+export interface RuntimeObservationInput {
+	outcome: RuntimeObservationOutcome;
+	reader?: string;
+	version?: string;
+	location?: string;
+	steps: string;
+	expected?: string;
+	actual: string;
+}

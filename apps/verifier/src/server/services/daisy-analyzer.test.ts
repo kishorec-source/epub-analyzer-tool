@@ -64,7 +64,7 @@ function narratorBase(content: Record<string, string>, options: { inline?: boole
     'EPUB/Content/ebook-styles.css': '.-epub-media-overlay-active { background: yellow; }',
     'EPUB/Content/TEST.jpg': imagePng(800, 900),
     'EPUB/Content/ncc.xhtml': '<html><body><nav epub:type="landmarks"><a epub:type="bodymatter" href="content_2.xhtml#ch_1">Start</a><a epub:type="titlepage" href="content_0.xhtml">Title</a></nav><nav epub:type="page-list"><a href="content_2.xhtml#page-2">2</a></nav></body></html>',
-    'EPUB/Content/ncx.xml': '<ncx><navMap/><pageList><pageTarget value="2"/></pageList></ncx>',
+    'EPUB/Content/ncx.xml': '<ncx><navMap/><pageList><pageTarget value="2"><content src="content_2.xhtml#page-2"/></pageTarget></pageList></ncx>',
     ...Object.fromEntries(Object.entries(content).map(([name, text]) => [`EPUB/Content/${name}`, text])),
     ...Object.fromEntries(xhtmlFiles.map((name, index) => [
       `EPUB/Content/${name.replace(/\.xhtml$/i, '.smil')}`,
@@ -97,6 +97,8 @@ describe('DAISY architecture analyzer', () => {
     expect(result.profile.pageBreaks.total).toBe(1);
     expect(result.profile.pageBreaks.nccPageList).toBe(true);
     expect(result.profile.pageBreaks.ncxPageTargetCount).toBe(1);
+    expect(result.profile.pageBreaks.pageNumberMapping.status).toBe('in-sync');
+    expect(result.profile.pageBreaks.pageNumberMapping.comparedCount).toBe(2);
     expect(result.profile.imageLoadRisk.classification).toBe('image-heavy-reflowable');
     expect(result.profile.imageLoadRisk.maxImagesPerSpine).toBe(16);
     expect(result.profile.imageLoadRisk.totalImageBytes).toBeGreaterThan(0);
@@ -117,6 +119,39 @@ describe('DAISY architecture analyzer', () => {
     expect(result.profile.frontMatter.frontMatterType).toBe('inline_with_chapter_1');
     expect(result.profile.frontMatter.bodyStartHref).toBe('Content/content_1.xhtml');
     expect(result.profile.frontMatter.bodyStartFragment).toBe('ch_1');
+  });
+
+  it('flags nav and NCX page labels that disagree with their linked raw pagebreak anchors', () => {
+    const book = narratorBase({
+      'content_0.xhtml': '<html><body><div class="doctitle" id="tp_title">Title</div></body></html>',
+      'content_1.xhtml': '<html><body><div class="copyright">Copyright</div><h1 id="ch_1">Chapter 1</h1></body></html>',
+      'content_2.xhtml': '<html><body><h1 id="ch_1">Chapter</h1><a class="page-normal" epub:type="pagebreak" id="page-2">2</a></body></html>',
+    }, { inline: true });
+    const nav = book.entries.find((entry) => entry.name === 'EPUB/Content/ncc.xhtml');
+    const ncx = book.entries.find((entry) => entry.name === 'EPUB/Content/ncx.xml');
+    nav!.data = Buffer.from(nav!.data!.toString('utf8').replace('>2</a>', '>3</a>'));
+    ncx!.data = Buffer.from(ncx!.data!.toString('utf8').replace('value="2"', 'value="4"'));
+
+    const result = analyzeDaisyArchive(book);
+    const mapping = result.profile.pageBreaks.pageNumberMapping;
+
+    expect(mapping.status).toBe('mismatch');
+    expect(mapping.mismatchCount).toBe(2);
+    expect(mapping.issues).toContainEqual({
+      source: 'nav',
+      status: 'mismatch',
+      href: 'content_2.xhtml#page-2',
+      tocPageNumber: '3',
+      rawPageNumber: '2',
+    });
+    expect(mapping.issues).toContainEqual({
+      source: 'ncx',
+      status: 'mismatch',
+      href: 'content_2.xhtml#page-2',
+      tocPageNumber: '4',
+      rawPageNumber: '2',
+    });
+    expect(result.findings.some((finding) => finding.checkId === 'DAISY-PAGE-003')).toBe(true);
   });
 
   it('falls back to the first narrated sentence when the inline chapter heading has no id', () => {

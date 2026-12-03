@@ -92,6 +92,71 @@
   padding-right: 3px;
 }
 
+.runtime-observation {
+  border-top: 1px solid #dfe7e3;
+  display: grid;
+  gap: 10px;
+  padding: 18px 24px;
+}
+
+.runtime-observation h3,
+.runtime-observation p {
+  margin: 0;
+}
+
+.runtime-observation h3 {
+  color: #17382f;
+  font: 700 15px Manrope, sans-serif;
+}
+
+.runtime-observation p,
+.runtime-observation details {
+  color: #65746d;
+  font-size: 12px;
+}
+
+.runtime-observation ol {
+  margin-bottom: 0;
+  padding-left: 20px;
+}
+
+.runtime-observation-form {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 4px 0 0;
+}
+
+.runtime-observation-form label:nth-last-of-type(-n + 3) {
+  grid-column: 1 / -1;
+}
+
+.runtime-observation-form textarea {
+  border: 1px solid #d4dfda;
+  background: #fbfcfb;
+  border-radius: 9px;
+  color: #17251f;
+  font: inherit;
+  outline: none;
+  padding: 11px 12px;
+  resize: vertical;
+}
+
+.runtime-observation-form input:focus,
+.runtime-observation-form select:focus,
+.runtime-observation-form textarea:focus {
+  border-color: #4f826f;
+  box-shadow: 0 0 0 3px #dff0e8;
+}
+
+.runtime-observation-form .primary-button {
+  justify-self: start;
+}
+
+.runtime-observation .notice {
+  margin: 0;
+}
+
 .count-info {
   color: #24724e;
 }
@@ -138,8 +203,17 @@ main [id] {
   }
 
   .profile-grid,
-  .report-categories {
+  .report-categories,
+  .runtime-observation-form {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .runtime-observation-form label:nth-last-of-type(-n + 3) {
+    grid-column: auto;
+  }
+
+  .runtime-observation {
+    padding: 16px 14px;
   }
 
   .report-categories {

@@ -1,6 +1,6 @@
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { posix } from 'node:path';
-import type { BookProfile, Finding, ReportCategory, ReportSeverity, SpineItemProfile } from '../../shared/contracts.js';
+import type { BookProfile, CopyrightKaraokeAssessment, Finding, ReportCategory, ReportSeverity, SpineItemProfile } from '../../shared/contracts.js';
 import type { EpubArchive, EpubArchiveEntry } from './epub-archive.js';
 import { analyzeDaisyArchive, findDaisyBodyStartFragment } from './daisy-analyzer.js';
 
@@ -8,6 +8,9 @@ const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_
 const categories: ReportCategory[] = ['Structure', 'Navigation & Front Matter', 'Audio & Karaoke', 'DAISY Architecture & Pipeline', 'Images & Performance', 'Accessibility', 'Security'];
 const defaultRemediation = 'Review the affected EPUB content and correct it before publishing.';
 const MAX_TIMING_ISSUE_DETAILS = 500;
+const COPYRIGHT_FAST_CLIP_SECONDS = 0.1;
+const COPYRIGHT_FAST_WORDS_PER_MINUTE = 300;
+const COPYRIGHT_MIN_WORDS_FOR_SPEED = 3;
 
 export interface EpubAnalysisResult { findings: Omit<Finding, 'id'>[]; profile: BookProfile }
 
@@ -21,7 +24,7 @@ export function analyzeEpubArchive(archive: EpubArchive): EpubAnalysisResult {
     metadata: { title: null, identifier: null, language: null, creator: [], publisher: null, date: null, genre: [], subjects: [], formats: ['EPUB'], isbn: null, copyrightYear: null, pageCount: null, readingLevel: null },
     spineItems: [],
     karaoke: { hasMediaOverlays: false, granularity: 'unknown', granularityCounts: { word: 0, sentence: 0, phrase: 0, paragraph: 0 }, coveragePercent: 0, totalDurationSec: 0, brokenSmilRefs: 0, timingIssues: 0, chapterDurationsSec: {} },
-    frontMatter: { copyrightPlacement: 'unknown', skippedSpineIndices: [], bodyStartHref: null, bodyStartFragment: null, hasBodymatterLandmark: false, hasCopyrightLandmark: false, hasPageList: false, tocCoveragePercent: 0 },
+    frontMatter: { copyrightPlacement: 'unknown', skippedSpineIndices: [], bodyStartHref: null, bodyStartFragment: null, hasBodymatterLandmark: false, hasCopyrightLandmark: false, hasPageList: false, tocCoveragePercent: 0, copyrightKaraoke: { status: 'unverified', skipRecommended: false, spineIndices: [], targetCount: 0, rapidTargetCount: 0, maxEstimatedWordsPerMinute: null } },
     mediaLoadRisk: { severity: 'Info', totalImages: 0, maxImagesPerSpine: 0, missingImgDimensions: 0, requiresStreamedResources: false },
     accessibility: { accessMode: [], accessModeSufficient: [], accessibilityFeature: [], accessibilityHazard: [], accessibilitySummary: null },
     drm: 'none',
@@ -307,6 +310,17 @@ export function analyzeEpubArchive(archive: EpubArchive): EpubAnalysisResult {
     const playbackClass = metaItems.find((item) => attr(item, 'property') === 'media:playback-active-class');
     if (!activeClass || !playbackClass) add('KARAOKE-002', 'Audio & Karaoke', 'Warning', 'Media overlay active-class metadata is incomplete.', packagePath, 'Declare media:active-class and media:playback-active-class and style both classes in the publication CSS.');
   }
+  profile.frontMatter.copyrightKaraoke = assessCopyrightKaraoke({
+    spine: spineProfiles,
+    entries: byName,
+    xhtml: xhtmlByPath,
+    packageDirectory,
+    bodyIndex,
+    bodyStartFragment: profile.frontMatter.bodyStartFragment,
+    copyrightTarget: copyrightLink ? resolveHref(posix.dirname(navPath), copyrightLink) : null,
+    hasMediaOverlays: profile.karaoke.hasMediaOverlays,
+    add,
+  });
 
   const imageEntries = archive.entries.filter((entry) => /\.(?:png|jpe?g|gif|webp|svg)$/i.test(entry.name));
   profile.mediaLoadRisk.totalImages = imageEntries.length;
@@ -588,6 +602,253 @@ function parseDuration(value: string): number | null {
   if (parts.length === 2 && parts.every(Number.isFinite)) return parts[0]! * 60 + parts[1]!;
   return null;
 }
+interface IndexedXhtmlElement {
+  tag: string;
+  start: number;
+  openEnd: number;
+  contentEnd: number;
+  end: number;
+}
+interface CopyrightScope {
+  index: number;
+  href: string;
+  path: string;
+  start: number;
+  end: number;
+  mediaOverlayHref: string | null;
+  raw: string;
+  elements: Map<string, IndexedXhtmlElement>;
+}
+function assessCopyrightKaraoke(options: {
+  spine: SpineItemProfile[];
+  entries: Map<string, EpubArchiveEntry>;
+  xhtml: Map<string, string>;
+  packageDirectory: string;
+  bodyIndex: number;
+  bodyStartFragment: string | null;
+  copyrightTarget: { path: string; fragment: string | null } | null;
+  hasMediaOverlays: boolean;
+  add: (checkId: string, category: ReportCategory, severity: ReportSeverity, finding: string, location: string | null, remediation?: string, details?: string[]) => void;
+}): CopyrightKaraokeAssessment {
+  const scopes = findCopyrightScopes(options);
+  const assessment: CopyrightKaraokeAssessment = {
+    status: 'not-detected',
+    skipRecommended: false,
+    spineIndices: [...new Set(scopes.map((scope) => scope.index))],
+    targetCount: 0,
+    rapidTargetCount: 0,
+    maxEstimatedWordsPerMinute: null,
+  };
+  if (!scopes.length) return assessment;
+
+  let insufficient = false;
+  let unverified = false;
+  let measuredTargetCount = 0;
+  const details: string[] = [];
+  for (const scope of scopes) {
+    if (!scope.mediaOverlayHref) {
+      if (options.hasMediaOverlays) {
+        insufficient = true;
+        details.push(`Spine item ${scope.index} (${scope.href}) has copyright content but no attached Media Overlay.`);
+      }
+      continue;
+    }
+
+    const smilPath = resolveHref(options.packageDirectory, scope.mediaOverlayHref).path;
+    const smil = options.entries.get(smilPath);
+    if (!smil?.data) {
+      unverified = true;
+      details.push(`Could not inspect the Media Overlay for spine item ${scope.index} (${scope.href}).`);
+      continue;
+    }
+
+    for (const match of smil.data.toString('utf8').matchAll(/<par\b[^>]*>([\s\S]*?)<\/par>/gi)) {
+      const body = match[1] ?? '';
+      const textAttributes = /<text\b([^>]*)\/?\s*>/i.exec(body)?.[1];
+      const textSource = textAttributes ? htmlAttr(textAttributes, 'src') : null;
+      if (!textSource) continue;
+      const target = resolveHref(posix.dirname(smilPath), textSource);
+      if (target.path !== scope.path) continue;
+      if (!target.fragment) {
+        insufficient = true;
+        details.push(`A copyright-area SMIL target in ${smilPath} addresses the full document instead of a specific text element.`);
+        continue;
+      }
+      const element = scope.elements.get(target.fragment);
+      if (!element) {
+        unverified = true;
+        continue;
+      }
+      if (element.start < scope.start || element.start >= scope.end) continue;
+
+      assessment.targetCount += 1;
+      const audioAttributes = /<audio\b([^>]*)\/?\s*>/i.exec(body)?.[1];
+      const rawBegin = audioAttributes ? htmlAttr(audioAttributes, 'clipBegin') ?? htmlAttr(audioAttributes, 'clip-begin') : null;
+      const rawEnd = audioAttributes ? htmlAttr(audioAttributes, 'clipEnd') ?? htmlAttr(audioAttributes, 'clip-end') : null;
+      const begin = rawBegin === null ? null : parseSmilTime(rawBegin);
+      const end = rawEnd === null ? null : parseSmilTime(rawEnd);
+      if (begin === null || end === null || end <= begin) {
+        insufficient = true;
+        details.push(`Copyright-area target ${target.fragment} in ${smilPath} has no usable audio interval.`);
+        continue;
+      }
+
+      measuredTargetCount += 1;
+      const wordCount = wordsInElement(scope.raw, element);
+      if (wordCount < COPYRIGHT_MIN_WORDS_FOR_SPEED) continue;
+      const duration = end - begin;
+      const wordsPerMinute = (wordCount / duration) * 60;
+      assessment.maxEstimatedWordsPerMinute = Math.max(
+        assessment.maxEstimatedWordsPerMinute ?? 0,
+        Math.round(wordsPerMinute),
+      );
+      if (duration < COPYRIGHT_FAST_CLIP_SECONDS || wordsPerMinute > COPYRIGHT_FAST_WORDS_PER_MINUTE) {
+        assessment.rapidTargetCount += 1;
+        details.push(`${scope.href}#${target.fragment}: ${wordCount} words in ${duration.toFixed(3)} sec (estimated ${Math.round(wordsPerMinute)} words/min).`);
+      }
+    }
+  }
+
+  if (assessment.targetCount === 0 && options.hasMediaOverlays && !unverified) {
+    insufficient = true;
+    details.push('Copyright content has no fragment-addressable Media Overlay text targets.');
+  } else if (assessment.targetCount > measuredTargetCount && !unverified) {
+    insufficient = true;
+  }
+
+  if (assessment.rapidTargetCount) assessment.status = 'abnormal';
+  else if (insufficient) assessment.status = 'insufficient';
+  else if (unverified) assessment.status = 'unverified';
+  else if (assessment.targetCount) assessment.status = 'adequate';
+  else assessment.status = 'not-narrated';
+  assessment.skipRecommended = assessment.status === 'abnormal' || assessment.status === 'insufficient';
+
+  if (assessment.skipRecommended) {
+    const reason = assessment.status === 'abnormal'
+      ? `${assessment.rapidTargetCount} copyright-area target(s) exceed ${COPYRIGHT_FAST_WORDS_PER_MINUTE} estimated words/min or are shorter than ${COPYRIGHT_FAST_CLIP_SECONDS} sec`
+      : 'copyright text has no usable or sufficiently mapped Media Overlay targets';
+    options.add(
+      'KARAOKE-005',
+      'Audio & Karaoke',
+      'Warning',
+      `Copyright-area karaoke is ${assessment.status}; skipping this area during karaoke playback is recommended (${reason}).`,
+      scopes.map((scope) => scope.href).join(', '),
+      'Review the affected copyright text and SMIL clips. If it is not intended to be read aloud, mark a dedicated copyright spine item linear="no" or exclude its overlay; split inline copyright content into a separate item before changing spine linearity. Verify skip behavior in the target reader.',
+      details.slice(0, 100),
+    );
+  }
+  return assessment;
+}
+
+function findCopyrightScopes(options: {
+  spine: SpineItemProfile[];
+  xhtml: Map<string, string>;
+  packageDirectory: string;
+  bodyIndex: number;
+  bodyStartFragment: string | null;
+  copyrightTarget: { path: string; fragment: string | null } | null;
+}): CopyrightScope[] {
+  const scopes: CopyrightScope[] = [];
+  const lastFrontMatterIndex = options.bodyIndex >= 0 ? options.bodyIndex : 0;
+  for (const item of options.spine) {
+    const path = resolveHref(options.packageDirectory, item.href).path;
+    const isLandmarkedCopyright = path === options.copyrightTarget?.path;
+    if (!isLandmarkedCopyright && item.index > lastFrontMatterIndex) continue;
+    const raw = options.xhtml.get(path);
+    if (!raw) continue;
+    const elements = indexXhtmlElements(raw);
+    const bodyStart = item.index === options.bodyIndex && options.bodyStartFragment
+      ? elements.get(options.bodyStartFragment)?.start
+      : undefined;
+    const explicitStart = isLandmarkedCopyright && options.copyrightTarget?.fragment
+      ? elements.get(options.copyrightTarget.fragment)?.start
+      : undefined;
+    const end = bodyStart !== undefined && (explicitStart === undefined || explicitStart < bodyStart)
+      ? bodyStart
+      : raw.length;
+    const marker = findCopyrightMarker(raw.slice(0, end));
+    if (!isLandmarkedCopyright && !marker) continue;
+    const start = explicitStart ?? (marker ? copyrightScopeStart(marker.index, elements) : 0);
+    if (start >= end) continue;
+    scopes.push({
+      index: item.index,
+      href: item.href,
+      path,
+      start,
+      end,
+      mediaOverlayHref: item.mediaOverlayHref,
+      raw,
+      elements,
+    });
+  }
+  return scopes;
+}
+
+function findCopyrightMarker(raw: string): RegExpExecArray | null {
+  const patterns = [
+    /<[a-z][\w:-]*\b[^>]*\b(?:class|id)\s*=\s*["'][^"']*\bcopyright\b[^"']*["'][^>]*>/i,
+    /<[a-z][\w:-]*\b[^>]*\bepub:type\s*=\s*["'][^"']*\bcopyright-page\b[^"']*["'][^>]*>/i,
+    /\b(?:copyright\s*(?:©|\(c\)|(?:18|19|20|21)\d{2})|all rights reserved|©\s*(?:18|19|20|21)\d{2})/i,
+  ];
+  const matches = patterns.map((pattern) => pattern.exec(raw)).filter((match): match is RegExpExecArray => Boolean(match));
+  return matches.sort((left, right) => left.index - right.index)[0] ?? null;
+}
+
+function copyrightScopeStart(position: number, elements: Map<string, IndexedXhtmlElement>): number {
+  const enclosing = [...elements.values()]
+    .filter((element) => element.start <= position && element.end > position)
+    .sort((left, right) => (left.end - left.start) - (right.end - right.start));
+  const block = enclosing.find((element) => /^(?:p|div|section|article|li|blockquote|aside|main|td|th|h[1-6])$/i.test(element.tag));
+  return (block ?? enclosing[0])?.start ?? position;
+}
+
+function indexXhtmlElements(raw: string): Map<string, IndexedXhtmlElement> {
+  const elements = new Map<string, IndexedXhtmlElement>();
+  const stack: IndexedXhtmlElement[] = [];
+  const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+  for (const match of raw.matchAll(/<(\/?)([a-z][\w:-]*)\b([^>]*)>/gi)) {
+    const closing = Boolean(match[1]);
+    const tag = (match[2] ?? '').toLowerCase();
+    const attributes = match[3] ?? '';
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    if (closing) {
+      let stackIndex = stack.length - 1;
+      while (stackIndex >= 0 && stack[stackIndex]?.tag !== tag) stackIndex -= 1;
+      if (stackIndex < 0) continue;
+      for (let index = stack.length - 1; index >= stackIndex; index -= 1) {
+        const element = stack[index];
+        if (element && element.contentEnd < 0) {
+          element.contentEnd = start;
+          element.end = end;
+        }
+      }
+      stack.length = stackIndex;
+      continue;
+    }
+
+    const id = htmlAttr(attributes, 'id') ?? htmlAttr(attributes, 'xml:id');
+    const element: IndexedXhtmlElement = { tag, start, openEnd: end, contentEnd: -1, end: -1 };
+    if (id && !elements.has(id)) elements.set(id, element);
+    if (voidTags.has(tag) || /\/\s*$/.test(attributes)) {
+      element.contentEnd = end;
+      element.end = end;
+    } else stack.push(element);
+  }
+  for (const element of stack) {
+    if (element.contentEnd < 0) element.contentEnd = raw.length;
+    if (element.end < 0) element.end = raw.length;
+  }
+  return elements;
+}
+
+function wordsInElement(raw: string, element: IndexedXhtmlElement): number {
+  const text = raw.slice(element.openEnd, element.contentEnd)
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&(?:nbsp|amp|lt|gt|quot|apos|copy);|&#(?:x[\da-f]+|\d+);/gi, ' ');
+  return (text.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) ?? []).length;
+}
+
 function inspectSmil(
   smil: EpubArchiveEntry,
   entries: Map<string, EpubArchiveEntry>,
