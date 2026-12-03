@@ -1,0 +1,148 @@
+.report-profile {
+  border-top: 1px solid #dfe7e3;
+  padding: 22px 24px;
+}
+
+.report-profile h3 {
+  color: #17382f;
+  font: 700 15px Manrope, sans-serif;
+  margin: 22px 0 10px;
+}
+
+.report-profile h3:first-child {
+  margin-top: 0;
+}
+
+.book-summary {
+  display: grid;
+  gap: 24px;
+  margin-bottom: 30px;
+}
+
+.book-summary .profile-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.book-summary h3 {
+  margin-top: 0;
+}
+
+.profile-grid {
+  border: 1px solid #dfe7e3;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  background: #dfe7e3;
+}
+
+.profile-field {
+  background: #fff;
+  min-width: 0;
+  padding: 10px 12px;
+}
+
+.profile-field dt {
+  color: #65746d;
+  font-size: 11px;
+  font-weight: 700;
+  margin-bottom: 5px;
+}
+
+.profile-field dd {
+  color: #17251f;
+  font-size: 13px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.report-categories {
+  border-top: 1px solid #dfe7e3;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 18px 24px;
+}
+
+.category-summary {
+  border-left: 3px solid #cbd9d2;
+  display: grid;
+  gap: 5px 12px;
+  grid-template-columns: minmax(0, 1fr) repeat(3, auto);
+  align-items: center;
+  padding: 9px 10px;
+  background: #f5f8f6;
+  font-size: 11px;
+}
+
+.category-summary strong {
+  color: #17382f;
+  font-size: 12px;
+  grid-column: 1 / -1;
+}
+
+.category-summary span {
+  color: #65746d;
+  white-space: nowrap;
+}
+
+.category-summary i {
+  font-style: normal;
+  font-weight: 800;
+  padding-right: 3px;
+}
+
+.count-info {
+  color: #24724e;
+}
+
+.count-warning {
+  color: #8a6711;
+}
+
+.count-error {
+  color: #a43a31;
+}
+
+.category-heading th {
+  background: #edf3ef;
+  color: #17382f;
+  font-size: 12px;
+  text-align: left;
+}
+
+.queue-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+main [id] {
+  scroll-margin-top: 24px;
+}
+
+@media (max-width: 1050px) {
+  .profile-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .report-categories {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .report-profile {
+    padding: 18px 14px;
+  }
+
+  .profile-grid,
+  .report-categories {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .report-categories {
+    padding: 14px;
+  }
+}

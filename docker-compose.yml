@@ -1,0 +1,42 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: titan_epub_verifier
+      POSTGRES_USER: titan
+      POSTGRES_PASSWORD: titan
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U titan -d titan_epub_verifier"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  verifier:
+    build:
+      context: .
+      dockerfile: apps/verifier/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      AUTH_MODE: oidc
+      PORT: 8080
+      DATABASE_URL: postgresql://titan:titan@postgres:5432/titan_epub_verifier
+      APP_BASE_URL: http://localhost:8080
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-https://replace-oidc-issuer.invalid}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-replace-client-id}
+      OIDC_CALLBACK_URL: ${OIDC_CALLBACK_URL:-http://localhost:8080/auth/callback}
+    ports:
+      - "8080:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  postgres-data:

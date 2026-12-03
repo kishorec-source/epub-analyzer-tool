@@ -1,0 +1,19 @@
+{
+  "name": "titan-epub-verifier",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.0.0",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @titan/api --filter @titan/web dev",
+    "dev:verifier": "pnpm --filter @titan/verifier dev",
+    "build": "pnpm -r build",
+    "build:verifier": "pnpm --filter @titan/verifier build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "prettier": "^3.5.0",
+    "typescript": "^5.8.0"
+  }
+}

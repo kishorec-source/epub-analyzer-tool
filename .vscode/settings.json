@@ -1,0 +1,6 @@
+{
+    "chat.tools.terminal.autoApprove": {
+        "/Applications/Docker.app/Contents/Resources/bin/docker": true,
+        "lsof": true
+    }
+}

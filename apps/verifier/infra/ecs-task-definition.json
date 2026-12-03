@@ -1,0 +1,33 @@
+{
+  "family": "titan-epub-verifier",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "1024",
+  "memory": "2048",
+  "executionRoleArn": "REPLACE_EXECUTION_ROLE_ARN",
+  "taskRoleArn": "REPLACE_TASK_ROLE_ARN",
+  "containerDefinitions": [{
+    "name": "verifier",
+    "image": "REPLACE_ECR_IMAGE_URI",
+    "essential": true,
+    "portMappings": [{ "containerPort": 8080, "protocol": "tcp" }],
+    "environment": [
+      { "name": "NODE_ENV", "value": "production" },
+      { "name": "PORT", "value": "8080" },
+      { "name": "AUTH_MODE", "value": "oidc" },
+      { "name": "APP_BASE_URL", "value": "https://verifier.example.com" },
+      { "name": "OIDC_CALLBACK_URL", "value": "https://verifier.example.com/auth/callback" },
+      { "name": "AWS_REGION", "value": "us-east-1" }
+    ],
+    "secrets": [
+      { "name": "DATABASE_URL", "valueFrom": "REPLACE_RDS_DATABASE_SECRET_ARN" },
+      { "name": "OIDC_ISSUER_URL", "valueFrom": "REPLACE_OIDC_CONFIG_SECRET_ARN:issuerUrl::" },
+      { "name": "OIDC_CLIENT_ID", "valueFrom": "REPLACE_OIDC_CONFIG_SECRET_ARN:clientId::" }
+    ],
+    "logConfiguration": {
+      "logDriver": "awslogs",
+      "options": { "awslogs-group": "/ecs/titan-epub-verifier", "awslogs-region": "us-east-1", "awslogs-stream-prefix": "ecs" }
+    },
+    "healthCheck": { "command": ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health/live || exit 1"], "interval": 30, "timeout": 5, "retries": 3, "startPeriod": 20 }
+  }]
+}
